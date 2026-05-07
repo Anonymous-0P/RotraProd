@@ -67,3 +67,4 @@ flowchart LR
 - Vendor Operations: Vehicle/driver management, load requests, LR/POD upload, profile updates.
 - Financial Tracking: Payments and holding charges against trip/load records.
 - Notifications: Status-based push/in-app notifications for trip events.
+

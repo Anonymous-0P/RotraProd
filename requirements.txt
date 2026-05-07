@@ -1,4 +1,6 @@
+
 Django==5.2.1
+celery==5.6.3
 django-cors-headers==4.7.0
 django-unfold==0.61.0
 djangorestframework==3.16.0
@@ -8,18 +10,10 @@ pillow==11.2.1
 psycopg2==2.9.11
 psycopg2-binary==2.9.10
 PyJWT==2.9.0
-gunicorn==20.1.0flowchart TB
-    U[Users: Admin, Traffic Person, Vendor] --> C[Client Apps<br/>Web Admin / Mobile Vendor App]
-    C --> API[Django + Django REST Framework API]
-    API --> AUTH[JWT Auth<br/>SimpleJWT]
-    API --> CORE[Business Logic<br/>Loads, Trips, Drivers, Vehicles, Payments]
-    API --> DB[(PostgreSQL)]
-    API --> FS[File Storage<br/>Driver docs, LR, POD, profile images]
-    API --> OTP[OTP Service Integration<br/>Fast2SMS API]
-    API --> FCM[Push Notification Service<br/>Firebase Cloud Messaging]
-
-    CORE --> CELERY[Celery Workers<br/>Background/Periodic Jobs]
-    CELERY --> REDIS[(Redis Broker/Result Backend)]
-    CELERY --> DB
-
-    WSGI[Gunicorn WSGI Server] --> API
+gunicorn==20.1.0
+python-decouple==3.8
+python-dotenv==1.2.2
+redis==5.2.1
+requests==2.33.1
+firebase-admin==6.6.0
+pytz==2024.1
