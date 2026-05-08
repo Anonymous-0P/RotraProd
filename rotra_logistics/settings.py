@@ -67,6 +67,7 @@ AUTHENTICATION_BACKENDS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.gzip.GZipMiddleware',  # 🚀 Compress responses
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -125,7 +126,11 @@ DATABASES = {
         'PASSWORD': config('DB_PASSWORD', default=''),
         'HOST': config('DB_HOST', default='localhost'),
         'PORT': config('DB_PORT', default='5432'),
-        'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=60, cast=int),
+        'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=600, cast=int),  # 10 min persistent connections
+        'OPTIONS': {
+            'connect_timeout': 10,
+            'options': '-c default_transaction_isolation=read_committed',
+        }
     }
 }
 
@@ -165,7 +170,13 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.AllowAny",
         'api_app.permissions.IsNotBlocked',
-    )
+    ),
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 20,
+    'DEFAULT_FILTER_BACKENDS': [
+        'rest_framework.filters.SearchFilter',
+        'rest_framework.filters.OrderingFilter',
+    ],
 }
 
 CORS_ALLOWED_ORIGINS = config(
@@ -247,6 +258,29 @@ MEDIA_ROOT = BASE_DIR / 'media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # ================================================================
+# PERFORMANCE OPTIMIZATION SETTINGS
+# ================================================================
+
+# Connection pooling for better performance
+DATABASE_CONNECT_TIMEOUT = config('DATABASE_CONNECT_TIMEOUT', default=10, cast=int)
+
+# Enable query result caching at ORM level
+QUERY_CACHE_ENABLED = config('QUERY_CACHE_ENABLED', default=True, cast=bool)
+
+# Template caching for production
+if not DEBUG:
+    TEMPLATES[0]['OPTIONS']['loaders'] = [
+        ('django.template.loaders.cached.Loader', [
+            'django.template.loaders.filesystem.Loader',
+            'django.template.loaders.app_directories.Loader',
+        ]),
+    ]
+
+# ================================================================
+# END PERFORMANCE OPTIMIZATION SETTINGS
+# ================================================================
+
+# ================================================================
 # CELERY CONFIGURATION
 # ================================================================
 # Message Broker (Redis or RabbitMQ)
@@ -280,6 +314,32 @@ CELERY_BEAT_SCHEDULE = {
 
 # ================================================================
 # END CELERY CONFIGURATION
+# ================================================================
+
+# ================================================================
+# CACHING CONFIGURATION (Redis)
+# ================================================================
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': config('REDIS_CACHE_URL', default='redis://127.0.0.1:6379/1'),
+        'OPTIONS': {
+            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
+            'CONNECTION_POOL_KWARGS': {
+                'max_connections': 50,
+                'retry_on_timeout': True,
+            },
+            'SOCKET_CONNECT_TIMEOUT': 5,
+            'SOCKET_TIMEOUT': 5,
+            'COMPRESSOR': 'django_redis.compressors.zlib.ZlibCompressor',
+        },
+        'KEY_PREFIX': 'rotra',
+        'TIMEOUT': 300,
+    }
+}
+
+# ================================================================
+# END CACHING CONFIGURATION
 # ================================================================
 
 

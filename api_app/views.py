@@ -248,24 +248,43 @@ class AddDriverView(APIView):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_all_loads(request):
+    """
+    Optimized view to fetch all loads with proper query optimization and pagination
+    """
+    from .performance_utils import QueryOptimizer
+    from rest_framework.pagination import PageNumberPagination
+    
     # Exclude loads that already have any accepted LoadRequest
-    loads = Load.objects.exclude(requests__status='accepted').order_by('-created_at')   # fetch all
+    loads = Load.objects.exclude(
+        requests__status='accepted'
+    ).select_related(
+        'customer', 'vehicle__type', 'created_by'
+    ).prefetch_related(
+        'requests'
+    ).order_by('-created_at').distinct()
+    
+    # Pagination
+    paginator = PageNumberPagination()
+    paginator.page_size = 20
+    paginated_loads = paginator.paginate_queryset(loads, request)
+    
     try:
         tds_rate = TDSRate.objects.first()
         default_tds_percentage = tds_rate.rate if tds_rate else Decimal('2.00')
     except:
         default_tds_percentage = Decimal('2.00')
+    
     serializer = LoadDetailsSerializer(
-        loads, 
+        paginated_loads, 
         many=True,
-        context={"vendor": request.user,"default_tds_percentage": default_tds_percentage }  # Pass vendor context
+        context={"vendor": request.user, "default_tds_percentage": default_tds_percentage}
     )
 
-    return Response({
+    return paginator.get_paginated_response({
         "status": True,
         "message": "All loads fetched successfully.",
         "data": serializer.data
-    }, status=200)
+    })
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SendVendorRequestView(APIView):
@@ -303,14 +322,26 @@ class SendVendorRequestView(APIView):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_all_vehicles(request):
-    vehicles = Vehicle.objects.filter(owner=request.user).order_by("-created_at")
-    serializer = VehicleSerializer(vehicles, many=True)
+    """Optimized vehicle list with pagination and select_related"""
+    from rest_framework.pagination import PageNumberPagination
+    
+    vehicles = Vehicle.objects.filter(
+        owner=request.user
+    ).select_related(
+        'type', 'owner'
+    ).order_by("-created_at")
+    
+    paginator = PageNumberPagination()
+    paginator.page_size = 20
+    paginated_vehicles = paginator.paginate_queryset(vehicles, request)
+    
+    serializer = VehicleSerializer(paginated_vehicles, many=True)
 
-    return Response({
+    return paginator.get_paginated_response({
         "status": True,
         "message": "Vehicle list fetched successfully.",
         "data": serializer.data
-    }, status=200)
+    })
 
 @api_view(["PUT", "PATCH"])
 @permission_classes([IsAuthenticated])
@@ -361,14 +392,26 @@ def delete_vehicle(request, vehicle_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def list_drivers(request):
-    drivers = Driver.objects.filter(owner=request.user).order_by("-created_at")
-    serializer = DriverSerializer(drivers, many=True)
+    """Optimized driver list with pagination and select_related"""
+    from rest_framework.pagination import PageNumberPagination
     
-    return Response({
+    drivers = Driver.objects.filter(
+        owner=request.user
+    ).select_related(
+        'owner', 'created_by'
+    ).order_by("-created_at")
+    
+    paginator = PageNumberPagination()
+    paginator.page_size = 20
+    paginated_drivers = paginator.paginate_queryset(drivers, request)
+    
+    serializer = DriverSerializer(paginated_drivers, many=True)
+    
+    return paginator.get_paginated_response({
         "status": True,
         "message": "Driver list fetched successfully.",
         "data": serializer.data
-    }, status=200)
+    })
 
 @api_view(["PUT", "PATCH"])
 @permission_classes([IsAuthenticated])
@@ -456,6 +499,9 @@ class VendorOngoingTrips(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        """Optimized view with proper query optimization and pagination"""
+        from rest_framework.pagination import PageNumberPagination
+        
         vendor = request.user
         
         # Define statuses that indicate a trip is completed/finished
@@ -466,36 +512,48 @@ class VendorOngoingTrips(APIView):
             'trip_closed'
         ]
         
-        # 1️⃣ Loads where vendor has sent a request and it is not rejected
-        requested_loads = Load.objects.filter(
-            requests__vendor=vendor,
-            requests__status__in=["pending", "accepted"]
-        ).exclude(
-            trip_status__in=COMPLETED_STATUSES  # Exclude completed trips
-        ).distinct()
-
-        # 2️⃣ Loads assigned to vendor (vehicle or driver)
-        assigned_loads = Load.objects.filter(
+        # Use values_list for better performance instead of distinct() on complex queries
+        # Get load IDs where vendor has sent a request
+        requested_load_ids = LoadRequest.objects.filter(
+            vendor=vendor,
+            status__in=["pending", "accepted"]
+        ).values_list('load_id', flat=True).distinct()
+        
+        # Get load IDs assigned to vendor
+        assigned_load_ids = Load.objects.filter(
             Q(driver__owner=vendor) | Q(vehicle__owner=vendor)
+        ).values_list('id', flat=True).distinct()
+        
+        # Combine IDs efficiently
+        all_load_ids = set(requested_load_ids) | set(assigned_load_ids)
+        
+        # Get loads with optimization
+        loads = Load.objects.filter(
+            id__in=all_load_ids
         ).exclude(
-            trip_status__in=COMPLETED_STATUSES  # Exclude completed trips
-        ).distinct()
-
-        # Combine results
-        loads = (requested_loads | assigned_loads).distinct().order_by('-created_at')
-
-        # 👇 IMPORTANT: pass vendor in context so serializer can return request_status
+            trip_status__in=COMPLETED_STATUSES
+        ).select_related(
+            'customer', 'vehicle__type', 'driver', 'created_by'
+        ).prefetch_related(
+            'requests'
+        ).order_by('-created_at')
+        
+        # Pagination
+        paginator = PageNumberPagination()
+        paginator.page_size = 20
+        paginated_loads = paginator.paginate_queryset(loads, request)
+        
         serializer = LoadDetailsSerializer(
-            loads,
+            paginated_loads,
             many=True,
             context={"vendor": vendor}
         )
 
-        return Response({
+        return paginator.get_paginated_response({
             "status": True,
             "message": "Vendor ongoing trips fetched successfully.",
             "data": serializer.data
-        }, status=200)
+        })
 
 @method_decorator(csrf_exempt, name='dispatch') 
 class VendorAcceptedLoadDetails(APIView):
@@ -538,7 +596,13 @@ class VendorTripDetailsView(RetrieveAPIView):
 
     def get_queryset(self):
         vendor = self.request.user
-        return Load.objects.filter(requests__vendor=vendor)
+        return Load.objects.filter(
+            requests__vendor=vendor
+        ).select_related(
+            'customer', 'vehicle__type', 'driver', 'created_by'
+        ).prefetch_related(
+            'requests', 'comments'
+        ).distinct()
 
 @method_decorator(csrf_exempt, name='dispatch')
 class VendorLRUploadView(APIView):
@@ -865,46 +929,62 @@ class LoadFilterOptionsView(APIView):
     
     def get(self, request):
         """
-        Get all available filter options for loads dynamically from database
+        Get all available filter options for loads with caching
         """
+        from django.core.cache import cache
+        
         try:
+            # Try to get from cache first
+            cache_key = 'load_filter_options'
+            cached_data = cache.get(cache_key)
+            
+            if cached_data:
+                return Response({
+                    'status': True,
+                    'message': 'Filter options retrieved successfully',
+                    'data': cached_data
+                }, status=status.HTTP_200_OK)
+            
             # Get unique locations (from pickup_location)
-            locations = Load.objects.filter(
+            locations = list(Load.objects.filter(
                 pickup_location__isnull=False
             ).exclude(
                 pickup_location=''
             ).values_list(
                 'pickup_location', flat=True
-            ).distinct().order_by('pickup_location')
+            ).distinct().order_by('pickup_location')[:100])  # Limit to 100
             
             # Get unique destinations (from drop_location)
-            destinations = Load.objects.filter(
+            destinations = list(Load.objects.filter(
                 drop_location__isnull=False
             ).exclude(
                 drop_location=''
             ).values_list(
                 'drop_location', flat=True
-            ).distinct().order_by('drop_location')
+            ).distinct().order_by('drop_location')[:100])  # Limit to 100
             
             # Get unique vehicle types
-            vehicle_types = VehicleType.objects.all().values_list('name', flat=True).order_by('name')
+            vehicle_types = list(VehicleType.objects.all().values_list('name', flat=True).order_by('name'))
             
             # Get unique load capacities from weight field
-            load_capacities = Load.objects.filter(
+            load_capacities = list(Load.objects.filter(
                 weight__isnull=False
             ).exclude(
                 weight=''
             ).values_list(
                 'weight', flat=True
-            ).distinct().order_by('weight')
+            ).distinct().order_by('weight')[:100])  # Limit to 100
             
             # Prepare response data
             data = {
-                'locations': list(locations),
-                'destinations': list(destinations),
-                'vehicle_types': list(vehicle_types),
-                'load_capacities': list(load_capacities),
+                'locations': locations,
+                'destinations': destinations,
+                'vehicle_types': vehicle_types,
+                'load_capacities': load_capacities,
             }
+            
+            # Cache for 1 hour
+            cache.set(cache_key, data, 3600)
             
             serializer = LoadFilterOptionsSerializer(data)
             
@@ -926,6 +1006,8 @@ class FilteredLoadsView(APIView):
 
     def get(self, request):
         try:
+            from rest_framework.pagination import PageNumberPagination
+            
             # ✅ Multi-select filters
             from_locations = request.GET.getlist('from_location')
             to_locations = request.GET.getlist('to_location')
@@ -935,7 +1017,11 @@ class FilteredLoadsView(APIView):
             pickup_date = request.GET.get('pickup_date')
             drop_date = request.GET.get('drop_date')
 
-            loads = Load.objects.all()
+            loads = Load.objects.select_related(
+                'customer', 'vehicle__type', 'created_by'
+            ).prefetch_related(
+                'requests'
+            )
 
             # ✅ MULTI from_location
             if from_locations:
@@ -969,30 +1055,32 @@ class FilteredLoadsView(APIView):
             if drop_date:
                 loads = loads.filter(drop_date=drop_date)
 
-            loads = loads.order_by('-created_at')
+            loads = loads.order_by('-created_at').distinct()
+            
+            # Add pagination
+            paginator = PageNumberPagination()
+            paginator.page_size = 20
+            paginated_loads = paginator.paginate_queryset(loads, request)
 
             serializer = LoadDetailsSerializer(
-                loads,
+                paginated_loads,
                 many=True,
                 context={"vendor": request.user}
             )
 
-            return Response({
+            return paginator.get_paginated_response({
                 'status': True,
                 'message': 'Filtered loads retrieved successfully',
-                'data': {
-                    'filters_applied': {
-                        'from_location': from_locations,
-                        'to_location': to_locations,
-                        'vehicle_type': vehicle_types,
-                        'load_capacity': load_capacities,
-                        'pickup_date': pickup_date,
-                        'drop_date': drop_date,
-                    },
-                    'total_count': loads.count(),
-                    'loads': serializer.data
-                }
-            }, status=status.HTTP_200_OK)
+                'filters_applied': {
+                    'from_location': from_locations,
+                    'to_location': to_locations,
+                    'vehicle_type': vehicle_types,
+                    'load_capacity': load_capacities,
+                    'pickup_date': pickup_date,
+                    'drop_date': drop_date,
+                },
+                'data': serializer.data
+            })
 
         except Exception as e:
             return Response({

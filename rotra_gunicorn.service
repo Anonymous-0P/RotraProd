@@ -1,0 +1,32 @@
+[Unit]
+Description=Rotra Logistics Gunicorn Application
+After=network.target postgresql.service redis.service
+
+[Service]
+Type=notify
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/rotra_app-main
+
+Environment="PATH=/var/www/rotra_app-main/.venv/bin"
+EnvironmentFile=/var/www/rotra_app-main/.env
+
+ExecStart=/var/www/rotra_app-main/.venv/bin/gunicorn \
+    --workers 4 \
+    --worker-class sync \
+    --bind unix:/run/gunicorn.sock \
+    --timeout 60 \
+    --access-logfile /var/log/gunicorn/access.log \
+    --error-logfile /var/log/gunicorn/error.log \
+    rotra_logistics.wsgi:application
+
+ExecReload=/bin/kill -s HUP $MAINPID
+KillMode=mixed
+KillSignal=SIGTERM
+
+# Restart automatically on failure
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -63,6 +63,9 @@ def admin_dashboard(request):
     if not (request.user.is_staff or request.user.role == 'admin' or request.user.role == 'traffic_person'):
         messages.error(request, "Access denied.")
         return redirect('admin_login')
+    
+    from django.core.cache import cache
+    
     # Get statistics based on user role
     if request.user.role == 'traffic_person':
         # Traffic person only sees their own data
@@ -79,49 +82,57 @@ def admin_dashboard(request):
             'unassigned_loads': unassigned_loads,
         }
     else:
-        # Admin sees all statistics and KPIs - Trip/Load Status Focus
-        now = timezone.now()
+        # Admin sees all statistics - use caching for expensive operations
+        cache_key = 'admin_dashboard_stats'
+        cached_context = cache.get(cache_key)
         
-        # Trip Status Statistics
-        total_loads = Load.objects.count()
-        closed_trips = Load.objects.filter(trip_status='trip_closed').count()
-        
-        # On-going trips (all active statuses except closed/requested)
-        ongoing_statuses = [
-            'trip_confirmed', 'reached_loading_point', 'upload_lr', 'in_transit',
-            'reached_unloading_point', 'unloading_completed', 'pod_pending', 
-            'pod_received_at_office'
-        ]
-        ongoing_trips = Load.objects.filter(trip_status__in=ongoing_statuses).count()
-        
-        # Non-assigned loads (pending status with no driver)
-        unassigned_loads = Load.objects.filter(driver__isnull=True).count()
-        
-        # Active drivers and vehicles
-        active_drivers = Driver.objects.filter(is_active=True).count()
-        active_vehicles = Vehicle.objects.filter(status='active').count()
+        if cached_context:
+            context = cached_context
+            context['user'] = request.user
+        else:
+            now = timezone.now()
+            
+            # Trip Status Statistics
+            total_loads = Load.objects.count()
+            closed_trips = Load.objects.filter(trip_status='trip_closed').count()
+            
+            # On-going trips (all active statuses except closed/requested)
+            ongoing_statuses = [
+                'trip_confirmed', 'reached_loading_point', 'upload_lr', 'in_transit',
+                'reached_unloading_point', 'unloading_completed', 'pod_pending', 
+                'pod_received_at_office'
+            ]
+            ongoing_trips = Load.objects.filter(trip_status__in=ongoing_statuses).count()
+            
+            # Non-assigned loads (pending status with no driver)
+            unassigned_loads = Load.objects.filter(driver__isnull=True).count()
+            
+            # Active drivers and vehicles
+            active_drivers = Driver.objects.filter(is_active=True).count()
+            active_vehicles = Vehicle.objects.filter(status='active').count()
 
-        # Trip status counts for charting
-        status_counts_qs = Load.objects.values('trip_status').annotate(count=Count('id'))
-        status_counts_map = {item['trip_status']: item['count'] for item in status_counts_qs}
-        trip_status_labels = [label for key, label in Load.TRIP_STATUS_CHOICES]
-        trip_status_values = [status_counts_map.get(key, 0) for key, label in Load.TRIP_STATUS_CHOICES]
+            # Trip status counts for charting
+            status_counts_qs = Load.objects.values('trip_status').annotate(count=Count('id'))
+            status_counts_map = {item['trip_status']: item['count'] for item in status_counts_qs}
+            trip_status_labels = [label for key, label in Load.TRIP_STATUS_CHOICES]
+            trip_status_values = [status_counts_map.get(key, 0) for key, label in Load.TRIP_STATUS_CHOICES]
 
-        context = {
-            'user': request.user,
-            'total_loads': total_loads,
-            'closed_trips': closed_trips,
-            'ongoing_trips': ongoing_trips,
-            'unassigned_loads': unassigned_loads,
-            'active_drivers': active_drivers,
-            'active_vehicles': active_vehicles,
-
-            # Chart data
-            'trip_status_labels': trip_status_labels,
-            'trip_status_values': trip_status_values,
-            'trip_status_labels_json': json.dumps(trip_status_labels),
-            'trip_status_values_json': json.dumps(trip_status_values),
-        }
+            context = {
+                'user': request.user,
+                'total_loads': total_loads,
+                'closed_trips': closed_trips,
+                'ongoing_trips': ongoing_trips,
+                'unassigned_loads': unassigned_loads,
+                'active_drivers': active_drivers,
+                'active_vehicles': active_vehicles,
+                'trip_status_labels': trip_status_labels,
+                'trip_status_values': trip_status_values,
+                'trip_status_labels_json': json.dumps(trip_status_labels),
+                'trip_status_values_json': json.dumps(trip_status_values),
+            }
+            
+            # Cache for 5 minutes
+            cache.set(cache_key, context, 300)
     
     return render(request, 'admin_dashboard.html', context)
 

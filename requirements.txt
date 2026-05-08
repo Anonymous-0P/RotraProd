@@ -5,6 +5,7 @@ django-cors-headers==4.7.0
 django-unfold==0.61.0
 djangorestframework==3.16.0
 djangorestframework_simplejwt==5.5.0
+django-redis==5.4.0
 numpy==1.26.4
 pillow==11.2.1
 psycopg2==2.9.11
@@ -17,3 +18,5 @@ redis==5.2.1
 requests==2.33.1
 firebase-admin==6.6.0
 pytz==2024.1
+django-filter==24.1
+
